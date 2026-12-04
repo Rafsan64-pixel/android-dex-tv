@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,8 @@ import java.net.Socket
 class MainActivity : Activity() {
 
     private var streamer: ScreenStreamer? = null
+    private var videoW = 0
+    private var videoH = 0
 
     private fun field(hint: String, numbers: Boolean): EditText {
         val e = EditText(this)
@@ -67,7 +70,11 @@ class MainActivity : Activity() {
                     holder.surface,
                     { text -> runOnUiThread { overlay.text = text } },
                     { runOnUiThread { overlay.visibility = View.GONE } },
-                    { w, h -> runOnUiThread { surfaceView.setVideoSize(w, h) } }
+                    { w, h ->
+                        videoW = w
+                        videoH = h
+                        runOnUiThread { surfaceView.setVideoSize(w, h) }
+                    }
                 )
                 streamer = s
                 s.start()
@@ -83,6 +90,14 @@ class MainActivity : Activity() {
         })
     }
 
+   override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val s = streamer
+        if (s != null && keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            Control.tap(s.controlOut, videoW / 2, videoH / 2, videoW, videoH)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+   }
     override fun onBackPressed() {
         if (streamer != null) {
             streamer?.stop()
