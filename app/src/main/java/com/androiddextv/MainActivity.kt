@@ -106,6 +106,11 @@ class MainActivity : Activity() {
         title.textSize = 36f
         title.setTextColor(Color.WHITE)
         title.gravity = Gravity.CENTER
+        title.isFocusable = true
+        title.setOnClickListener {
+            Mode.desktop = !Mode.desktop
+            title.text = if (Mode.desktop) "Android Dex TV (DESKTOP mode)" else "Android Dex TV"
+        }
 
         val ip = field("Phone IP (example 192.168.1.20)", false)
         val connectPort = field("Connect port (main Wireless debugging screen)", true)
