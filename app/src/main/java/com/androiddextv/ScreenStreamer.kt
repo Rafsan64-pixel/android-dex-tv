@@ -3,7 +3,9 @@ package com.androiddextv
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.view.Surface
+import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 
 class ScreenStreamer(
     private val manager: AdbManager,
@@ -14,13 +16,14 @@ class ScreenStreamer(
 ) {
     companion object {
         const val SERVER_VERSION = "5.0.1"
+        const val CODEC_H264 = 0x68323634
     }
 
     @Volatile private var running = false
     @Volatile private var lastServerLine = ""
+    @Volatile var controlOut: OutputStream? = null
     private var codec: MediaCodec? = null
     private val closers = mutableListOf<() -> Unit>()
-    private var pts = 0L
     private var firstFrameShown = false
 
     fun start() {
@@ -29,7 +32,7 @@ class ScreenStreamer(
             try {
                 run()
             } catch (e: Throwable) {
-                if (running) log("Stream error: $e")
+                if (running) log("Stream error: $e\nServer said: $lastServerLine")
             } finally {
                 release()
             }
@@ -54,14 +57,44 @@ class ScreenStreamer(
         try { codec?.stop() } catch (e: Exception) { }
         try { codec?.release() } catch (e: Exception) { }
         codec = null
+        controlOut = null
+    }
+
+    private fun hex(bytes: ByteArray): String =
+        bytes.joinToString(" ") { "%02x".format(it) }
+
+    private fun int32(b: ByteArray, off: Int): Int =
+        ((b[off].toInt() and 0xFF) shl 24) or
+            ((b[off + 1].toInt() and 0xFF) shl 16) or
+            ((b[off + 2].toInt() and 0xFF) shl 8) or
+            (b[off + 3].toInt() and 0xFF)
+
+    private fun readFully(input: InputStream, count: Int): ByteArray {
+        val data = ByteArray(count)
+        var done = 0
+        while (done < count) {
+            val n = input.read(data, done, count - done)
+            if (n < 0) throw IOException("Stream closed")
+            done += n
+        }
+        return data
+    }
+
+    private fun startCodec(width: Int, height: Int) {
+        val format = MediaFormat.createVideoFormat("video/avc", width, height)
+        format.setInteger(MediaFormat.KEY_MAX_WIDTH, 1920)
+        format.setInteger(MediaFormat.KEY_MAX_HEIGHT, 1920)
+        val c = MediaCodec.createDecoderByType("video/avc")
+        c.configure(format, surface, null, 0)
+        c.start()
+        codec = c
     }
 
     private fun run() {
         log("Starting scrcpy server on the phone...")
         val command = "CLASSPATH=${ServerPush.REMOTE_PATH} app_process / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION " +
-            "tunnel_forward=true audio=false control=false cleanup=false " +
-            "raw_stream=true max_size=1920" +
+            "tunnel_forward=true audio=false cleanup=false max_size=1920" +
             (if (Mode.desktop) " new_display=1920x1080/240 start_app=com.android.settings" else "")
         val shell = manager.openStream("shell:$command")
         closers.add { shell.close() }
@@ -76,82 +109,81 @@ class ScreenStreamer(
             } catch (e: Exception) { }
         }.start()
 
-        val buffer = ByteArray(65536)
-        var input: InputStream? = null
-        var firstRead = 0
+        // Open the video socket first, then the control socket
+        var video: InputStream? = null
         for (attempt in 1..20) {
             if (!running) return
             Thread.sleep(500)
             try {
-                val s = manager.openStream("localabstract:scrcpy")
-                val i = s.openInputStream()
-                val n = i.read(buffer)
-                if (n > 0) {
-                    closers.add { s.close() }
-                    input = i
-                    firstRead = n
+                val videoStream = manager.openStream("localabstract:scrcpy")
+                val controlStream = manager.openStream("localabstract:scrcpy")
+                val videoIn = videoStream.openInputStream()
+                val dummy = videoIn.read()
+                if (dummy >= 0) {
+                    closers.add { videoStream.close() }
+                    closers.add { controlStream.close() }
+                    video = videoIn
+                    controlOut = controlStream.openOutputStream()
                     break
                 }
-                s.close()
+                videoStream.close()
+                controlStream.close()
             } catch (e: Exception) { }
             log("Waiting for the server to start... ($attempt)\n$lastServerLine")
         }
-        val stream = input
-        if (stream == null) {
-            log("Could not get video from the phone.\nServer said: $lastServerLine")
+        val input = video
+        if (input == null) {
+            log("Could not connect to the phone's server.\nServer said: $lastServerLine")
             return
         }
 
-        val format = MediaFormat.createVideoFormat("video/avc", 1920, 1080)
-        format.setInteger(MediaFormat.KEY_MAX_WIDTH, 1920)
-        format.setInteger(MediaFormat.KEY_MAX_HEIGHT, 1920)
-        val c = MediaCodec.createDecoderByType("video/avc")
-        c.configure(format, surface, null, 0)
-        c.start()
-        codec = c
+        val nameBytes = readFully(input, 64)
+        val deviceName = String(nameBytes).trim { it == '\u0000' || it == ' ' }
+        val codecId = int32(readFully(input, 4), 0)
+        if (codecId != CODEC_H264) {
+            log("Unexpected video codec id: 0x" + Integer.toHexString(codecId) +
+                "\nDevice: $deviceName\nServer said: $lastServerLine")
+            return
+        }
+        log("Connected to $deviceName. Waiting for video...")
 
-        var acc = ByteArray(1 shl 20)
-        var accLen = 0
-        var n = firstRead
+        var ptsUs: Long
         while (running) {
-            if (accLen + n > acc.size) {
-                acc = acc.copyOf(maxOf(acc.size * 2, accLen + n))
-            }
-            System.arraycopy(buffer, 0, acc, accLen, n)
-            accLen += n
+            val header = readFully(input, 12)
+            val first = header[0].toInt() and 0xFF
 
-            var first = findStart(acc, accLen, 0)
-            if (first >= 0) {
-                while (true) {
-                    val second = findStart(acc, accLen, first + 3)
-                    if (second < 0) break
-                    feed(c, acc, first, second - first)
-                    first = second
+            if ((first and 0x80) != 0) {
+                // session packet: video width and height
+                val w = int32(header, 4)
+                val h = int32(header, 8)
+                if (w in 1..8192 && h in 1..8192) {
+                    onSize(w, h)
+                    if (codec == null) startCodec(w, h)
+                } else {
+                    log("Odd session packet: " + hex(header))
                 }
-                System.arraycopy(acc, first, acc, 0, accLen - first)
-                accLen -= first
-            } else if (accLen > 512 * 1024) {
-                accLen = 0
+                continue
             }
 
-            n = stream.read(buffer)
-            if (n < 0) break
-        }
-        if (running) log("Video stream ended.\nServer said: $lastServerLine")
-    }
-
-    private fun findStart(data: ByteArray, len: Int, from: Int): Int {
-        var i = from
-        while (i + 3 <= len) {
-            if (data[i] == 0.toByte() && data[i + 1] == 0.toByte() && data[i + 2] == 1.toByte()) {
-                return if (i > 0 && data[i - 1] == 0.toByte()) i - 1 else i
+            val isConfig = (first and 0x40) != 0
+            val isKey = (first and 0x20) != 0
+            ptsUs = (first and 0x1F).toLong()
+            for (i in 1..7) {
+                ptsUs = (ptsUs shl 8) or (header[i].toLong() and 0xFF)
             }
-            i++
+            val size = int32(header, 8)
+            if (size < 0 || size > 10_000_000) {
+                log("Bad packet size $size\nHeader: " + hex(header) + "\nServer said: $lastServerLine")
+                return
+            }
+            val payload = readFully(input, size)
+            if (codec == null) startCodec(1920, 1080)
+            val c = codec ?: return
+            feed(c, payload, ptsUs, isConfig, isKey)
         }
-        return -1
     }
 
-    private fun feed(c: MediaCodec, data: ByteArray, offset: Int, size: Int) {
+    private fun feed(c: MediaCodec, data: ByteArray, ptsUs: Long, config: Boolean, key: Boolean) {
         var index = -1
         while (running && index < 0) {
             drain(c)
@@ -160,9 +192,11 @@ class ScreenStreamer(
         if (index < 0) return
         val inputBuffer = c.getInputBuffer(index) ?: return
         inputBuffer.clear()
-        inputBuffer.put(data, offset, size)
-        c.queueInputBuffer(index, 0, size, pts, 0)
-        pts += 16666
+        inputBuffer.put(data, 0, data.size)
+        var flags = 0
+        if (config) flags = flags or MediaCodec.BUFFER_FLAG_CODEC_CONFIG
+        if (key) flags = flags or MediaCodec.BUFFER_FLAG_KEY_FRAME
+        c.queueInputBuffer(index, 0, data.size, ptsUs, flags)
         drain(c)
     }
 
