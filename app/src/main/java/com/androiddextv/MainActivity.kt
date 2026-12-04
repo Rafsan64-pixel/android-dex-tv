@@ -46,9 +46,11 @@ class MainActivity : Activity() {
         val testButton = Button(this)
         testButton.text = "1. Test connection"
         val pairButton = Button(this)
-        pairButton.text = "2. Pair"
+        pairButton.text = "2. Pair (only needed once)"
         val connectButton = Button(this)
         connectButton.text = "3. Connect and read phone model"
+        val pushButton = Button(this)
+        pushButton.text = "4. Send scrcpy server to phone"
 
         val status = TextView(this)
         status.text = "Not tested yet"
@@ -118,6 +120,22 @@ class MainActivity : Activity() {
             }.start()
         }
 
+        pushButton.setOnClickListener {
+            show("Working... (do step 3 first)")
+            Thread {
+                try {
+                    val ok = ServerPush.push(this, AdbManager.get(this)) { show(it) }
+                    if (ok) {
+                        show("Server file is on the phone and the checksum matches")
+                    } else {
+                        show("Server file did not match. Try again.")
+                    }
+                } catch (e: Throwable) {
+                    show("Send failed: " + e)
+                }
+            }.start()
+        }
+
         root.addView(title)
         root.addView(ip)
         root.addView(connectPort)
@@ -126,6 +144,7 @@ class MainActivity : Activity() {
         root.addView(testButton)
         root.addView(pairButton)
         root.addView(connectButton)
+        root.addView(pushButton)
         root.addView(status)
 
         val scroll = ScrollView(this)
