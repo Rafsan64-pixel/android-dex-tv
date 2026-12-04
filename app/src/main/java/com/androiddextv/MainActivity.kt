@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -35,7 +34,7 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this)
         frame.setBackgroundColor(Color.BLACK)
 
-        val surfaceView = SurfaceView(this)
+        val surfaceView = AspectSurfaceView(this)
         surfaceView.keepScreenOn = true
 
         val overlay = TextView(this)
@@ -48,7 +47,8 @@ class MainActivity : Activity() {
             surfaceView,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
             )
         )
         frame.addView(
@@ -66,7 +66,8 @@ class MainActivity : Activity() {
                     AdbManager.get(this@MainActivity),
                     holder.surface,
                     { text -> runOnUiThread { overlay.text = text } },
-                    { runOnUiThread { overlay.visibility = View.GONE } }
+                    { runOnUiThread { overlay.visibility = View.GONE } },
+                    { w, h -> runOnUiThread { surfaceView.setVideoSize(w, h) } }
                 )
                 streamer = s
                 s.start()
