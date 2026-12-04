@@ -5,8 +5,13 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -15,6 +20,8 @@ import java.net.Socket
 
 class MainActivity : Activity() {
 
+    private var streamer: ScreenStreamer? = null
+
     private fun field(hint: String, numbers: Boolean): EditText {
         val e = EditText(this)
         e.hint = hint
@@ -22,6 +29,67 @@ class MainActivity : Activity() {
         e.setHintTextColor(Color.GRAY)
         e.inputType = if (numbers) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
         return e
+    }
+
+    private fun showScreen() {
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(Color.BLACK)
+
+        val surfaceView = SurfaceView(this)
+        surfaceView.keepScreenOn = true
+
+        val overlay = TextView(this)
+        overlay.setTextColor(Color.WHITE)
+        overlay.textSize = 20f
+        overlay.setPadding(40, 40, 40, 40)
+        overlay.text = "Starting..."
+
+        frame.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        frame.addView(
+            overlay,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        setContentView(frame)
+
+        surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                val s = ScreenStreamer(
+                    AdbManager.get(this@MainActivity),
+                    holder.surface,
+                    { text -> runOnUiThread { overlay.text = text } },
+                    { runOnUiThread { overlay.visibility = View.GONE } }
+                )
+                streamer = s
+                s.start()
+            }
+
+            override fun surfaceChanged(
+                holder: SurfaceHolder, format: Int, width: Int, height: Int
+            ) { }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                streamer?.stop()
+            }
+        })
+    }
+
+    override fun onBackPressed() {
+        if (streamer != null) {
+            streamer?.stop()
+            streamer = null
+            recreate()
+        } else {
+            super.onBackPressed()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,6 +119,8 @@ class MainActivity : Activity() {
         connectButton.text = "3. Connect and read phone model"
         val pushButton = Button(this)
         pushButton.text = "4. Send scrcpy server to phone"
+        val screenButton = Button(this)
+        screenButton.text = "5. Show phone screen (Back button exits)"
 
         val status = TextView(this)
         status.text = "Not tested yet"
@@ -136,6 +206,10 @@ class MainActivity : Activity() {
             }.start()
         }
 
+        screenButton.setOnClickListener {
+            showScreen()
+        }
+
         root.addView(title)
         root.addView(ip)
         root.addView(connectPort)
@@ -145,6 +219,7 @@ class MainActivity : Activity() {
         root.addView(pairButton)
         root.addView(connectButton)
         root.addView(pushButton)
+        root.addView(screenButton)
         root.addView(status)
 
         val scroll = ScrollView(this)
