@@ -61,7 +61,8 @@ class ScreenStreamer(
         val command = "CLASSPATH=${ServerPush.REMOTE_PATH} app_process / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION " +
             "tunnel_forward=true audio=false control=false cleanup=false " +
-            "raw_stream=true max_size=1920"
+            "raw_stream=true max_size=1920" +
+            (if (Mode.desktop) " new_display=1920x1080/240 start_app=com.android.settings" else "")
         val shell = manager.openStream("shell:$command")
         closers.add { shell.close() }
 
