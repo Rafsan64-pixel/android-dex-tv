@@ -9,7 +9,8 @@ class ScreenStreamer(
     private val manager: AdbManager,
     private val surface: Surface,
     private val log: (String) -> Unit,
-    private val onFirstFrame: () -> Unit
+    private val onFirstFrame: () -> Unit,
+    private val onSize: (Int, Int) -> Unit
 ) {
     companion object {
         const val SERVER_VERSION = "5.0.1"
@@ -64,7 +65,6 @@ class ScreenStreamer(
         val shell = manager.openStream("shell:$command")
         closers.add { shell.close() }
 
-        // Read the server's own messages (they explain errors)
         Thread {
             try {
                 val reader = shell.openInputStream().bufferedReader()
@@ -175,9 +175,20 @@ class ScreenStreamer(
                     firstFrameShown = true
                     onFirstFrame()
                 }
-            } else if (out != MediaCodec.INFO_OUTPUT_FORMAT_CHANGED &&
-                out != MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED
-            ) {
+            } else if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val f = c.outputFormat
+                var w = f.getInteger(MediaFormat.KEY_WIDTH)
+                var h = f.getInteger(MediaFormat.KEY_HEIGHT)
+                if (f.containsKey("crop-left") && f.containsKey("crop-right") &&
+                    f.containsKey("crop-top") && f.containsKey("crop-bottom")
+                ) {
+                    w = f.getInteger("crop-right") - f.getInteger("crop-left") + 1
+                    h = f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1
+                }
+                onSize(w, h)
+            } else if (out == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+                // nothing to do
+            } else {
                 break
             }
         }
