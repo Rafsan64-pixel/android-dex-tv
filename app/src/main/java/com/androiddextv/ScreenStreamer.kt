@@ -82,8 +82,8 @@ class ScreenStreamer(
 
     private fun startCodec(width: Int, height: Int) {
         val format = MediaFormat.createVideoFormat("video/avc", width, height)
-        format.setInteger(MediaFormat.KEY_MAX_WIDTH, 1920)
-        format.setInteger(MediaFormat.KEY_MAX_HEIGHT, 1920)
+        format.setInteger(MediaFormat.KEY_MAX_WIDTH, 4096)
+        format.setInteger(MediaFormat.KEY_MAX_HEIGHT, 4096)
         val c = MediaCodec.createDecoderByType("video/avc")
         c.configure(format, surface, null, 0)
         c.start()
@@ -94,8 +94,8 @@ class ScreenStreamer(
         log("Starting scrcpy server on the phone...")
         val command = "CLASSPATH=${ServerPush.REMOTE_PATH} app_process / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION " +
-            "tunnel_forward=true audio=false cleanup=false max_size=1920" +
-            (if (Mode.desktop) " new_display=1920x1080/240 start_app=${Mode.app}" else "")
+            "tunnel_forward=true audio=false cleanup=false" +
+            Mode.serverArgs()
         val shell = manager.openStream("shell:$command")
         closers.add { shell.close() }
 
