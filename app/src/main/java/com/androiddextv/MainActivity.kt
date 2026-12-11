@@ -21,8 +21,12 @@ import java.net.Socket
 class MainActivity : Activity() {
 
     private var streamer: ScreenStreamer? = null
+    private var cursorView: CursorView? = null
     private var videoW = 0
     private var videoH = 0
+    private var cursorX = 0
+    private var cursorY = 0
+    private var centerDown = false
 
     private fun field(hint: String, numbers: Boolean): EditText {
         val e = EditText(this)
@@ -33,12 +37,30 @@ class MainActivity : Activity() {
         return e
     }
 
+    private fun moveCursor() {
+        val cv = cursorView ?: return
+        cv.cx = cursorX
+        cv.cy = cursorY
+        cv.vw = videoW
+        cv.vh = videoH
+        cv.invalidate()
+    }
+
     private fun showScreen() {
+        centerDown = false
+        cursorX = 0
+        cursorY = 0
+        videoW = 0
+        videoH = 0
+
         val frame = FrameLayout(this)
         frame.setBackgroundColor(Color.BLACK)
 
         val surfaceView = AspectSurfaceView(this)
         surfaceView.keepScreenOn = true
+
+        val cursor = CursorView(this, surfaceView)
+        cursorView = cursor
 
         val overlay = TextView(this)
         overlay.setTextColor(Color.WHITE)
@@ -52,6 +74,13 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 Gravity.CENTER
+            )
+        )
+        frame.addView(
+            cursor,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
             )
         )
         frame.addView(
@@ -71,9 +100,16 @@ class MainActivity : Activity() {
                     { text -> runOnUiThread { overlay.text = text } },
                     { runOnUiThread { overlay.visibility = View.GONE } },
                     { w, h ->
-                        videoW = w
-                        videoH = h
-                        runOnUiThread { surfaceView.setVideoSize(w, h) }
+                        runOnUiThread {
+                            if (videoW == 0 && videoH == 0) {
+                                cursorX = w / 2
+                                cursorY = h / 2
+                            }
+                            videoW = w
+                            videoH = h
+                            surfaceView.setVideoSize(w, h)
+                            moveCursor()
+                        }
                     }
                 )
                 streamer = s
@@ -90,13 +126,79 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun forwardable(keyCode: Int, event: KeyEvent?): Boolean {
+        if (event == null) return false
+        if (event.isPrintingKey) return true
+        return keyCode == KeyEvent.KEYCODE_ENTER ||
+            keyCode == KeyEvent.KEYCODE_DEL ||
+            keyCode == KeyEvent.KEYCODE_FORWARD_DEL ||
+            keyCode == KeyEvent.KEYCODE_TAB ||
+            keyCode == KeyEvent.KEYCODE_ESCAPE ||
+            keyCode == KeyEvent.KEYCODE_SPACE ||
+            keyCode == KeyEvent.KEYCODE_MOVE_HOME ||
+            keyCode == KeyEvent.KEYCODE_MOVE_END ||
+            keyCode == KeyEvent.KEYCODE_PAGE_UP ||
+            keyCode == KeyEvent.KEYCODE_PAGE_DOWN
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val s = streamer
-        if (s != null && keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
-            Control.tap(s.controlOut, videoW / 2, videoH / 2, videoW, videoH)
+        val s = streamer ?: return super.onKeyDown(keyCode, event)
+        val out = s.controlOut
+        val repeat = event?.repeatCount ?: 0
+
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (videoW <= 0 || videoH <= 0) return true
+                val step = 20 + minOf(repeat * 8, 140)
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> cursorY -= step
+                    KeyEvent.KEYCODE_DPAD_DOWN -> cursorY += step
+                    KeyEvent.KEYCODE_DPAD_LEFT -> cursorX -= step
+                    else -> cursorX += step
+                }
+                cursorX = cursorX.coerceIn(0, videoW - 1)
+                cursorY = cursorY.coerceIn(0, videoH - 1)
+                moveCursor()
+                if (centerDown) Control.touch(out, 2, cursorX, cursorY, videoW, videoH)
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER -> {
+                if (!centerDown && videoW > 0 && videoH > 0) {
+                    centerDown = true
+                    Control.touch(out, 0, cursorX, cursorY, videoW, videoH)
+                }
+                return true
+            }
+        }
+
+        if (forwardable(keyCode, event)) {
+            Control.key(out, 0, keyCode, event?.metaState ?: 0)
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        val s = streamer ?: return super.onKeyUp(keyCode, event)
+        val out = s.controlOut
+
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
+            if (centerDown) {
+                centerDown = false
+                Control.touch(out, 1, cursorX, cursorY, videoW, videoH)
+            }
+            return true
+        }
+
+        if (forwardable(keyCode, event)) {
+            Control.key(out, 1, keyCode, event?.metaState ?: 0)
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
     }
 
     override fun onBackPressed() {
