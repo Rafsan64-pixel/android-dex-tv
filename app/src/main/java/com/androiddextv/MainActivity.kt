@@ -2,8 +2,10 @@ package com.androiddextv
 
 import android.app.Activity
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.util.DisplayMetrics
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.KeyEvent
@@ -53,7 +55,7 @@ class MainActivity : Activity() {
             holdSeconds += dt
 
             val ramp = minOf(holdSeconds, 1.2f) / 1.2f
-            val speed = 500f + ramp * 2300f
+            val speed = (500f + ramp * 2300f) * videoW / 1920f
 
             var dx = 0f
             var dy = 0f
@@ -290,6 +292,24 @@ class MainActivity : Activity() {
 
         val prefs = getSharedPreferences("dex", MODE_PRIVATE)
 
+        // Read the TV's real screen size
+        val display = windowManager.defaultDisplay
+        var tvInfo = ""
+        if (Build.VERSION.SDK_INT >= 23) {
+            val m = display.mode
+            Mode.tvWidth = maxOf(m.physicalWidth, m.physicalHeight)
+            Mode.tvHeight = minOf(m.physicalWidth, m.physicalHeight)
+        } else {
+            val dm = DisplayMetrics()
+            display.getRealMetrics(dm)
+            Mode.tvWidth = maxOf(dm.widthPixels, dm.heightPixels)
+            Mode.tvHeight = minOf(dm.widthPixels, dm.heightPixels)
+        }
+        tvInfo = "TV screen: ${Mode.tvWidth}x${Mode.tvHeight} at ${display.refreshRate.toInt()} Hz"
+
+        Mode.quality = prefs.getInt("quality", 1)
+        Mode.fps = prefs.getInt("fps", 60)
+
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.gravity = Gravity.CENTER_HORIZONTAL
@@ -300,6 +320,12 @@ class MainActivity : Activity() {
         title.textSize = 36f
         title.setTextColor(Color.WHITE)
         title.gravity = Gravity.CENTER
+
+        val tvText = TextView(this)
+        tvText.text = tvInfo
+        tvText.textSize = 18f
+        tvText.setTextColor(Color.GRAY)
+        tvText.gravity = Gravity.CENTER
 
         val ip = field("Phone IP (example 192.168.1.20)", false)
         val connectPort = field("Connect port (main Wireless debugging screen)", true)
@@ -316,7 +342,39 @@ class MainActivity : Activity() {
                 .putString("ip", ip.text.toString().trim())
                 .putString("port", connectPort.text.toString().trim())
                 .putString("app", appField.text.toString().trim())
+                .putInt("quality", Mode.quality)
+                .putInt("fps", Mode.fps)
                 .apply()
+        }
+
+        fun qualityLabel(): String {
+            val size = Mode.sizeFor(Mode.quality)
+            val name = when (Mode.quality) {
+                0 -> "720p"
+                1 -> "1080p"
+                else -> "TV native"
+            }
+            return "Quality: $name (${size.first}x${size.second}) - press to change"
+        }
+
+        val qualityButton = Button(this)
+        qualityButton.text = qualityLabel()
+        qualityButton.setOnClickListener {
+            Mode.quality = (Mode.quality + 1) % 3
+            qualityButton.text = qualityLabel()
+            saveSettings()
+        }
+
+        val fpsButton = Button(this)
+        fpsButton.text = "Max FPS: ${Mode.fps} - press to change"
+        fpsButton.setOnClickListener {
+            Mode.fps = when (Mode.fps) {
+                30 -> 60
+                60 -> 120
+                else -> 30
+            }
+            fpsButton.text = "Max FPS: ${Mode.fps} - press to change"
+            saveSettings()
         }
 
         val testButton = Button(this)
@@ -436,9 +494,12 @@ class MainActivity : Activity() {
         }
 
         root.addView(title)
+        root.addView(tvText)
         root.addView(ip)
         root.addView(connectPort)
         root.addView(appField)
+        root.addView(qualityButton)
+        root.addView(fpsButton)
         root.addView(pairPort)
         root.addView(pairCode)
         root.addView(testButton)
