@@ -214,6 +214,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val prefs = getSharedPreferences("dex", MODE_PRIVATE)
+
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.gravity = Gravity.CENTER_HORIZONTAL
@@ -227,8 +229,21 @@ class MainActivity : Activity() {
 
         val ip = field("Phone IP (example 192.168.1.20)", false)
         val connectPort = field("Connect port (main Wireless debugging screen)", true)
+        val appField = field("App for desktop screen (package name)", false)
         val pairPort = field("Pairing port (from pairing code screen)", true)
         val pairCode = field("Pairing code (6 digits)", true)
+
+        ip.setText(prefs.getString("ip", ""))
+        connectPort.setText(prefs.getString("port", ""))
+        appField.setText(prefs.getString("app", "com.android.settings"))
+
+        fun saveSettings() {
+            prefs.edit()
+                .putString("ip", ip.text.toString().trim())
+                .putString("port", connectPort.text.toString().trim())
+                .putString("app", appField.text.toString().trim())
+                .apply()
+        }
 
         val testButton = Button(this)
         testButton.text = "1. Test connection"
@@ -254,6 +269,7 @@ class MainActivity : Activity() {
         }
 
         testButton.setOnClickListener {
+            saveSettings()
             val host = ip.text.toString().trim()
             val p = connectPort.text.toString().trim().toIntOrNull()
             if (host.isEmpty() || p == null) {
@@ -291,6 +307,7 @@ class MainActivity : Activity() {
         }
 
         connectButton.setOnClickListener {
+            saveSettings()
             val host = ip.text.toString().trim()
             val p = connectPort.text.toString().trim().toIntOrNull()
             if (host.isEmpty() || p == null) {
@@ -333,6 +350,13 @@ class MainActivity : Activity() {
         }
 
         desktopButton.setOnClickListener {
+            val app = appField.text.toString().trim().ifEmpty { "com.android.settings" }
+            if (!Regex("[A-Za-z0-9._]+").matches(app)) {
+                show("Package name can only have letters, numbers, dots and underscores")
+                return@setOnClickListener
+            }
+            saveSettings()
+            Mode.app = app
             Mode.desktop = true
             showScreen()
         }
@@ -340,6 +364,7 @@ class MainActivity : Activity() {
         root.addView(title)
         root.addView(ip)
         root.addView(connectPort)
+        root.addView(appField)
         root.addView(pairPort)
         root.addView(pairCode)
         root.addView(testButton)
