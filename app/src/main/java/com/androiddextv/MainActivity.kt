@@ -4,7 +4,6 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import android.text.InputType
 import android.util.DisplayMetrics
 import android.view.Choreographer
 import android.view.Gravity
@@ -12,14 +11,17 @@ import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import java.net.InetSocketAddress
 import java.net.Socket
+
+object Session {
+    @Volatile
+    var connected = false
+}
 
 class MainActivity : Activity() {
 
@@ -84,15 +86,6 @@ class MainActivity : Activity() {
         frameRunning = true
         lastFrameNanos = 0L
         Choreographer.getInstance().postFrameCallback(frameCallback)
-    }
-
-    private fun field(hint: String, numbers: Boolean): EditText {
-        val e = EditText(this)
-        e.hint = hint
-        e.setTextColor(Color.WHITE)
-        e.setHintTextColor(Color.GRAY)
-        e.inputType = if (numbers) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
-        return e
     }
 
     private fun moveCursor() {
@@ -294,7 +287,6 @@ class MainActivity : Activity() {
 
         // Read the TV's real screen size
         val display = windowManager.defaultDisplay
-        var tvInfo = ""
         if (Build.VERSION.SDK_INT >= 23) {
             val m = display.mode
             Mode.tvWidth = maxOf(m.physicalWidth, m.physicalHeight)
@@ -305,37 +297,39 @@ class MainActivity : Activity() {
             Mode.tvWidth = maxOf(dm.widthPixels, dm.heightPixels)
             Mode.tvHeight = minOf(dm.widthPixels, dm.heightPixels)
         }
-        tvInfo = "TV screen: ${Mode.tvWidth}x${Mode.tvHeight} at ${display.refreshRate.toInt()} Hz"
+        val tvInfo = "TV ${Mode.tvWidth}x${Mode.tvHeight}   |   ${display.refreshRate.toInt()} Hz"
 
         Mode.quality = prefs.getInt("quality", 1)
         Mode.fps = prefs.getInt("fps", 60)
 
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.gravity = Gravity.CENTER_HORIZONTAL
-        root.setPadding(120, 40, 120, 40)
+        // ---------- widgets ----------
+        val title = Ui.text(this, "Android Dex", 40f, Color.WHITE, true)
+        val subtitle = Ui.text(this, "Your phone, on the big screen.", 18f, Ui.DIM, false)
+        val tvText = Ui.text(this, tvInfo, 14f, Ui.HINT, false)
 
-        val title = TextView(this)
-        title.text = "Android Dex TV"
-        title.textSize = 36f
-        title.setTextColor(Color.WHITE)
-        title.gravity = Gravity.CENTER
-
-        val tvText = TextView(this)
-        tvText.text = tvInfo
-        tvText.textSize = 18f
-        tvText.setTextColor(Color.GRAY)
-        tvText.gravity = Gravity.CENTER
-
-        val ip = field("Phone IP (example 192.168.1.20)", false)
-        val connectPort = field("Connect port (main Wireless debugging screen)", true)
-        val appField = field("App for desktop screen (package name)", false)
-        val pairPort = field("Pairing port (from pairing code screen)", true)
-        val pairCode = field("Pairing code (6 digits)", true)
+        val ip = Ui.field(this, "Phone IP address", false)
+        val connectPort = Ui.field(this, "Connect port", true)
+        val appField = Ui.field(this, "App to open (package name)", false)
+        val pairPort = Ui.field(this, "Pairing port", true)
+        val pairCode = Ui.field(this, "Pairing code (6 digits)", true)
 
         ip.setText(prefs.getString("ip", ""))
         connectPort.setText(prefs.getString("port", ""))
         appField.setText(prefs.getString("app", "com.android.settings"))
+
+        val status = Ui.text(
+            this,
+            if (Session.connected) "Connected. Ready." else "Not connected yet",
+            17f, Color.WHITE, false
+        )
+        status.background = Ui.glass(
+            this, 20, Color.argb(40, 255, 255, 255), Color.argb(80, 255, 255, 255), 1.5f
+        )
+        status.setPadding(Ui.dp(this, 22), Ui.dp(this, 16), Ui.dp(this, 22), Ui.dp(this, 16))
+
+        fun show(text: String) {
+            runOnUiThread { status.text = text }
+        }
 
         fun saveSettings() {
             prefs.edit()
@@ -348,56 +342,115 @@ class MainActivity : Activity() {
         }
 
         fun qualityLabel(): String {
-            val size = Mode.sizeFor(Mode.quality)
             val name = when (Mode.quality) {
                 0 -> "720p"
                 1 -> "1080p"
                 else -> "TV native"
             }
-            return "Quality: $name (${size.first}x${size.second}) - press to change"
+            return "Quality: $name"
         }
 
-        val qualityButton = Button(this)
-        qualityButton.text = qualityLabel()
+        fun fpsLabel(): String = "Max FPS: ${Mode.fps}"
+
+        val connectButton = Ui.button(this, "Connect", true)
+        val qualityButton = Ui.button(this, qualityLabel(), false)
+        val fpsButton = Ui.button(this, fpsLabel(), false)
+        val desktopButton = Ui.button(this, "Open desktop", true)
+        val mirrorButton = Ui.button(this, "Mirror", false)
+        val setupToggle = Ui.button(this, "First-time setup", false)
+        val pairButton = Ui.button(this, "Pair", true)
+        val testButton = Ui.button(this, "Test", false)
+        val sendButton = Ui.button(this, "Send helper", false)
+
+        // ---------- actions ----------
+        connectButton.setOnClickListener {
+            saveSettings()
+            val host = ip.text.toString().trim()
+            val p = connectPort.text.toString().trim().toIntOrNull()
+            if (host.isEmpty() || p == null) {
+                show("Enter your phone's IP address and connect port first")
+                return@setOnClickListener
+            }
+            show("Connecting... allow the prompt on your phone if it appears")
+            Thread {
+                try {
+                    val manager = AdbManager.get(this)
+                    manager.connect(host, p)
+                    val stream = manager.openStream("shell:getprop ro.product.model")
+                    val model = stream.openInputStream().bufferedReader().use { it.readText() }.trim()
+                    Session.connected = true
+                    show("Connected to $model. Preparing...")
+                    val ok = ServerPush.push(this, manager) { }
+                    if (ok) {
+                        show("Ready: $model")
+                    } else {
+                        show("Connected to $model, but the helper did not send. Press Connect again.")
+                    }
+                } catch (e: Throwable) {
+                    Session.connected = false
+                    show("Could not connect: $e")
+                }
+            }.start()
+        }
+
         qualityButton.setOnClickListener {
             Mode.quality = (Mode.quality + 1) % 3
             qualityButton.text = qualityLabel()
             saveSettings()
         }
 
-        val fpsButton = Button(this)
-        fpsButton.text = "Max FPS: ${Mode.fps} - press to change"
         fpsButton.setOnClickListener {
             Mode.fps = when (Mode.fps) {
                 30 -> 60
                 60 -> 120
                 else -> 30
             }
-            fpsButton.text = "Max FPS: ${Mode.fps} - press to change"
+            fpsButton.text = fpsLabel()
             saveSettings()
         }
 
-        val testButton = Button(this)
-        testButton.text = "1. Test connection"
-        val pairButton = Button(this)
-        pairButton.text = "2. Pair (only needed once)"
-        val connectButton = Button(this)
-        connectButton.text = "3. Connect and read phone model"
-        val pushButton = Button(this)
-        pushButton.text = "4. Send scrcpy server to phone"
-        val screenButton = Button(this)
-        screenButton.text = "5. Mirror phone screen (Back exits)"
-        val desktopButton = Button(this)
-        desktopButton.text = "6. DESKTOP screen on TV (Back exits)"
+        desktopButton.setOnClickListener {
+            if (!Session.connected) {
+                show("Press Connect first")
+                return@setOnClickListener
+            }
+            val app = appField.text.toString().trim().ifEmpty { "com.android.settings" }
+            if (!Regex("[A-Za-z0-9._]+").matches(app)) {
+                show("App name can only have letters, numbers, dots and underscores")
+                return@setOnClickListener
+            }
+            saveSettings()
+            Mode.app = app
+            Mode.desktop = true
+            showScreen()
+        }
 
-        val status = TextView(this)
-        status.text = "Not tested yet"
-        status.textSize = 22f
-        status.setTextColor(Color.LTGRAY)
-        status.gravity = Gravity.CENTER
+        mirrorButton.setOnClickListener {
+            if (!Session.connected) {
+                show("Press Connect first")
+                return@setOnClickListener
+            }
+            Mode.desktop = false
+            showScreen()
+        }
 
-        fun show(text: String) {
-            runOnUiThread { status.text = text }
+        pairButton.setOnClickListener {
+            val host = ip.text.toString().trim()
+            val p = pairPort.text.toString().trim().toIntOrNull()
+            val code = pairCode.text.toString().trim()
+            if (host.isEmpty() || p == null || code.isEmpty()) {
+                show("Enter the IP, pairing port and pairing code first")
+                return@setOnClickListener
+            }
+            show("Pairing... keep the pairing screen open on your phone")
+            Thread {
+                try {
+                    val result: Any? = AdbManager.get(this).pair(host, p, code)
+                    show("Pair result: $result")
+                } catch (e: Throwable) {
+                    show("Pair failed: $e")
+                }
+            }.start()
         }
 
         testButton.setOnClickListener {
@@ -405,7 +458,7 @@ class MainActivity : Activity() {
             val host = ip.text.toString().trim()
             val p = connectPort.text.toString().trim().toIntOrNull()
             if (host.isEmpty() || p == null) {
-                show("Enter the IP and connect port first")
+                show("Enter the IP address and connect port first")
                 return@setOnClickListener
             }
             show("Testing...")
@@ -419,100 +472,95 @@ class MainActivity : Activity() {
             }.start()
         }
 
-        pairButton.setOnClickListener {
-            val host = ip.text.toString().trim()
-            val p = pairPort.text.toString().trim().toIntOrNull()
-            val code = pairCode.text.toString().trim()
-            if (host.isEmpty() || p == null || code.isEmpty()) {
-                show("Enter IP, pairing port and pairing code first")
+        sendButton.setOnClickListener {
+            if (!Session.connected) {
+                show("Press Connect first")
                 return@setOnClickListener
             }
-            show("Pairing... keep the pairing screen open on the phone")
+            show("Sending helper...")
             Thread {
                 try {
-                    val result: Any? = AdbManager.get(this).pair(host, p, code)
-                    show("Pair result: $result")
+                    val ok = ServerPush.push(this, AdbManager.get(this)) { }
+                    show(if (ok) "Helper sent and verified" else "Helper did not match. Try again.")
                 } catch (e: Throwable) {
-                    show("Pair failed: " + e)
+                    show("Send failed: $e")
                 }
             }.start()
         }
 
-        connectButton.setOnClickListener {
-            saveSettings()
-            val host = ip.text.toString().trim()
-            val p = connectPort.text.toString().trim().toIntOrNull()
-            if (host.isEmpty() || p == null) {
-                show("Enter the IP and connect port first")
-                return@setOnClickListener
-            }
-            show("Connecting... allow the prompt on the phone if it appears")
-            Thread {
-                try {
-                    val manager = AdbManager.get(this)
-                    val result: Any? = manager.connect(host, p)
-                    val stream = manager.openStream("shell:getprop ro.product.model")
-                    val model = stream.openInputStream().bufferedReader().use { it.readText() }
-                    show("Connect result: $result\nPhone model: " + model.trim())
-                } catch (e: Throwable) {
-                    show("Connect failed: " + e)
-                }
-            }.start()
+        // ---------- layout ----------
+        val phoneCard = Ui.card(this)
+        phoneCard.addView(Ui.section(this, "PHONE"))
+        phoneCard.addView(ip, Ui.lp(this, Ui.MATCH, Ui.WRAP, 12))
+        phoneCard.addView(connectPort, Ui.lp(this, Ui.MATCH, Ui.WRAP, 10))
+        phoneCard.addView(connectButton, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16))
+
+        val desktopCard = Ui.card(this)
+        desktopCard.addView(Ui.section(this, "DESKTOP"))
+        desktopCard.addView(appField, Ui.lp(this, Ui.MATCH, Ui.WRAP, 12))
+
+        val settingsRow = LinearLayout(this)
+        settingsRow.orientation = LinearLayout.HORIZONTAL
+        settingsRow.addView(qualityButton, Ui.lp(this, 0, Ui.WRAP, 0, 0, 1f))
+        settingsRow.addView(fpsButton, Ui.lp(this, 0, Ui.WRAP, 0, 12, 1f))
+        desktopCard.addView(settingsRow, Ui.lp(this, Ui.MATCH, Ui.WRAP, 10))
+
+        val actionRow = LinearLayout(this)
+        actionRow.orientation = LinearLayout.HORIZONTAL
+        actionRow.addView(desktopButton, Ui.lp(this, 0, Ui.WRAP, 0, 0, 1f))
+        actionRow.addView(mirrorButton, Ui.lp(this, 0, Ui.WRAP, 0, 12, 1f))
+        desktopCard.addView(actionRow, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16))
+
+        val cards = LinearLayout(this)
+        cards.orientation = LinearLayout.HORIZONTAL
+        cards.addView(phoneCard, Ui.lp(this, 0, Ui.WRAP, 0, 0, 1f))
+        cards.addView(desktopCard, Ui.lp(this, 0, Ui.WRAP, 0, 20, 1f))
+
+        val setupCard = Ui.card(this)
+        setupCard.visibility = View.GONE
+        setupCard.addView(Ui.section(this, "FIRST-TIME SETUP"))
+        setupCard.addView(pairPort, Ui.lp(this, Ui.MATCH, Ui.WRAP, 12))
+        setupCard.addView(pairCode, Ui.lp(this, Ui.MATCH, Ui.WRAP, 10))
+        val setupRow = LinearLayout(this)
+        setupRow.orientation = LinearLayout.HORIZONTAL
+        setupRow.addView(pairButton, Ui.lp(this, 0, Ui.WRAP, 0, 0, 1f))
+        setupRow.addView(testButton, Ui.lp(this, 0, Ui.WRAP, 0, 12, 1f))
+        setupRow.addView(sendButton, Ui.lp(this, 0, Ui.WRAP, 0, 12, 1f))
+        setupCard.addView(setupRow, Ui.lp(this, Ui.MATCH, Ui.WRAP, 16))
+
+        setupToggle.setOnClickListener {
+            setupCard.visibility =
+                if (setupCard.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
 
-        pushButton.setOnClickListener {
-            show("Working... (do step 3 first)")
-            Thread {
-                try {
-                    val ok = ServerPush.push(this, AdbManager.get(this)) { show(it) }
-                    if (ok) {
-                        show("Server file is on the phone and the checksum matches")
-                    } else {
-                        show("Server file did not match. Try again.")
-                    }
-                } catch (e: Throwable) {
-                    show("Send failed: " + e)
-                }
-            }.start()
-        }
-
-        screenButton.setOnClickListener {
-            Mode.desktop = false
-            showScreen()
-        }
-
-        desktopButton.setOnClickListener {
-            val app = appField.text.toString().trim().ifEmpty { "com.android.settings" }
-            if (!Regex("[A-Za-z0-9._]+").matches(app)) {
-                show("Package name can only have letters, numbers, dots and underscores")
-                return@setOnClickListener
-            }
-            saveSettings()
-            Mode.app = app
-            Mode.desktop = true
-            showScreen()
-        }
-
-        root.addView(title)
-        root.addView(tvText)
-        root.addView(ip)
-        root.addView(connectPort)
-        root.addView(appField)
-        root.addView(qualityButton)
-        root.addView(fpsButton)
-        root.addView(pairPort)
-        root.addView(pairCode)
-        root.addView(testButton)
-        root.addView(pairButton)
-        root.addView(connectButton)
-        root.addView(pushButton)
-        root.addView(screenButton)
-        root.addView(desktopButton)
-        root.addView(status)
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.setPadding(
+            Ui.dp(this, 56), Ui.dp(this, 34), Ui.dp(this, 56), Ui.dp(this, 40)
+        )
+        column.addView(title)
+        column.addView(subtitle, Ui.lp(this, Ui.WRAP, Ui.WRAP, 2))
+        column.addView(tvText, Ui.lp(this, Ui.WRAP, Ui.WRAP, 4))
+        column.addView(cards, Ui.lp(this, Ui.MATCH, Ui.WRAP, 22))
+        column.addView(status, Ui.lp(this, Ui.MATCH, Ui.WRAP, 18))
+        column.addView(setupToggle, Ui.lp(this, Ui.WRAP, Ui.WRAP, 18))
+        column.addView(setupCard, Ui.lp(this, Ui.MATCH, Ui.WRAP, 14))
 
         val scroll = ScrollView(this)
-        scroll.setBackgroundColor(Color.BLACK)
-        scroll.addView(root)
-        setContentView(scroll)
+        scroll.isFillViewport = true
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.addView(column)
+
+        val page = Ui.backdrop(this)
+        page.addView(
+            scroll,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        setContentView(page)
+
+        connectButton.requestFocus()
     }
 }
