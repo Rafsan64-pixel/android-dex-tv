@@ -90,14 +90,15 @@ class MainActivity : Activity() {
         })
     }
 
-   override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val s = streamer
         if (s != null && keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
             Control.tap(s.controlOut, videoW / 2, videoH / 2, videoW, videoH)
             return true
         }
         return super.onKeyDown(keyCode, event)
-   }
+    }
+
     override fun onBackPressed() {
         if (streamer != null) {
             streamer?.stop()
@@ -121,11 +122,6 @@ class MainActivity : Activity() {
         title.textSize = 36f
         title.setTextColor(Color.WHITE)
         title.gravity = Gravity.CENTER
-        title.isFocusable = true
-        title.setOnClickListener {
-            Mode.desktop = !Mode.desktop
-            title.text = if (Mode.desktop) "Android Dex TV (DESKTOP mode)" else "Android Dex TV"
-        }
 
         val ip = field("Phone IP (example 192.168.1.20)", false)
         val connectPort = field("Connect port (main Wireless debugging screen)", true)
@@ -141,7 +137,9 @@ class MainActivity : Activity() {
         val pushButton = Button(this)
         pushButton.text = "4. Send scrcpy server to phone"
         val screenButton = Button(this)
-        screenButton.text = "5. Show phone screen (Back button exits)"
+        screenButton.text = "5. Mirror phone screen (Back exits)"
+        val desktopButton = Button(this)
+        desktopButton.text = "6. DESKTOP screen on TV (Back exits)"
 
         val status = TextView(this)
         status.text = "Not tested yet"
@@ -228,6 +226,12 @@ class MainActivity : Activity() {
         }
 
         screenButton.setOnClickListener {
+            Mode.desktop = false
+            showScreen()
+        }
+
+        desktopButton.setOnClickListener {
+            Mode.desktop = true
             showScreen()
         }
 
@@ -241,6 +245,7 @@ class MainActivity : Activity() {
         root.addView(connectButton)
         root.addView(pushButton)
         root.addView(screenButton)
+        root.addView(desktopButton)
         root.addView(status)
 
         val scroll = ScrollView(this)
