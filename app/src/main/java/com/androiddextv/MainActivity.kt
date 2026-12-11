@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.SurfaceHolder
@@ -26,7 +27,62 @@ class MainActivity : Activity() {
     private var videoH = 0
     private var cursorX = 0
     private var cursorY = 0
+    private var posX = 0f
+    private var posY = 0f
     private var centerDown = false
+
+    private var upHeld = false
+    private var downHeld = false
+    private var leftHeld = false
+    private var rightHeld = false
+    private var holdSeconds = 0f
+    private var frameRunning = false
+    private var lastFrameNanos = 0L
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            val s = streamer
+            val anyHeld = upHeld || downHeld || leftHeld || rightHeld
+            if (s == null || !anyHeld || videoW <= 0 || videoH <= 0) {
+                frameRunning = false
+                return
+            }
+            val dt = if (lastFrameNanos == 0L) 0.016f
+            else ((frameTimeNanos - lastFrameNanos) / 1_000_000_000f).coerceAtMost(0.05f)
+            lastFrameNanos = frameTimeNanos
+            holdSeconds += dt
+
+            val ramp = minOf(holdSeconds, 1.2f) / 1.2f
+            val speed = 500f + ramp * 2300f
+
+            var dx = 0f
+            var dy = 0f
+            if (leftHeld) dx -= 1f
+            if (rightHeld) dx += 1f
+            if (upHeld) dy -= 1f
+            if (downHeld) dy += 1f
+            if (dx != 0f && dy != 0f) {
+                dx *= 0.7071f
+                dy *= 0.7071f
+            }
+
+            posX = (posX + dx * speed * dt).coerceIn(0f, (videoW - 1).toFloat())
+            posY = (posY + dy * speed * dt).coerceIn(0f, (videoH - 1).toFloat())
+            cursorX = posX.toInt()
+            cursorY = posY.toInt()
+            moveCursor()
+            if (centerDown) Control.touch(s.controlOut, 2, cursorX, cursorY, videoW, videoH)
+
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun startMotion() {
+        if (frameRunning) return
+        frameRunning = true
+        lastFrameNanos = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
 
     private fun field(hint: String, numbers: Boolean): EditText {
         val e = EditText(this)
@@ -48,8 +104,15 @@ class MainActivity : Activity() {
 
     private fun showScreen() {
         centerDown = false
+        upHeld = false
+        downHeld = false
+        leftHeld = false
+        rightHeld = false
+        holdSeconds = 0f
         cursorX = 0
         cursorY = 0
+        posX = 0f
+        posY = 0f
         videoW = 0
         videoH = 0
 
@@ -104,6 +167,8 @@ class MainActivity : Activity() {
                             if (videoW == 0 && videoH == 0) {
                                 cursorX = w / 2
                                 cursorY = h / 2
+                                posX = cursorX.toFloat()
+                                posY = cursorY.toFloat()
                             }
                             videoW = w
                             videoH = h
@@ -144,28 +209,28 @@ class MainActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val s = streamer ?: return super.onKeyDown(keyCode, event)
         val out = s.controlOut
-        val repeat = event?.repeatCount ?: 0
 
         when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_DPAD_LEFT,
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (videoW <= 0 || videoH <= 0) return true
-                val step = 20 + minOf(repeat * 8, 140)
-                when (keyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> cursorY -= step
-                    KeyEvent.KEYCODE_DPAD_DOWN -> cursorY += step
-                    KeyEvent.KEYCODE_DPAD_LEFT -> cursorX -= step
-                    else -> cursorX += step
-                }
-                cursorX = cursorX.coerceIn(0, videoW - 1)
-                cursorY = cursorY.coerceIn(0, videoH - 1)
-                moveCursor()
-                if (centerDown) Control.touch(out, 2, cursorX, cursorY, videoW, videoH)
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                upHeld = true
+                startMotion()
                 return true
             }
-
+            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                downHeld = true
+                startMotion()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                leftHeld = true
+                startMotion()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                rightHeld = true
+                startMotion()
+                return true
+            }
             KeyEvent.KEYCODE_DPAD_CENTER -> {
                 if (!centerDown && videoW > 0 && videoH > 0) {
                     centerDown = true
@@ -186,19 +251,28 @@ class MainActivity : Activity() {
         val s = streamer ?: return super.onKeyUp(keyCode, event)
         val out = s.controlOut
 
-        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
-            if (centerDown) {
-                centerDown = false
-                Control.touch(out, 1, cursorX, cursorY, videoW, videoH)
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> upHeld = false
+            KeyEvent.KEYCODE_DPAD_DOWN -> downHeld = false
+            KeyEvent.KEYCODE_DPAD_LEFT -> leftHeld = false
+            KeyEvent.KEYCODE_DPAD_RIGHT -> rightHeld = false
+            KeyEvent.KEYCODE_DPAD_CENTER -> {
+                if (centerDown) {
+                    centerDown = false
+                    Control.touch(out, 1, cursorX, cursorY, videoW, videoH)
+                }
+                return true
             }
-            return true
+            else -> {
+                if (forwardable(keyCode, event)) {
+                    Control.key(out, 1, keyCode, event?.metaState ?: 0)
+                    return true
+                }
+                return super.onKeyUp(keyCode, event)
+            }
         }
-
-        if (forwardable(keyCode, event)) {
-            Control.key(out, 1, keyCode, event?.metaState ?: 0)
-            return true
-        }
-        return super.onKeyUp(keyCode, event)
+        if (!upHeld && !downHeld && !leftHeld && !rightHeld) holdSeconds = 0f
+        return true
     }
 
     override fun onBackPressed() {
