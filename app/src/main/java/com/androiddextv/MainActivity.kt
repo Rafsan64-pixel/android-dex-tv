@@ -56,7 +56,7 @@ class MainActivity : Activity() {
             holdSeconds += dt
 
             val ramp = minOf(holdSeconds, 1.2f) / 1.2f
-            val speed = (500f + ramp * 2300f) * videoW / 1920f
+            val speed = (260f + ramp * 1000f) * videoW / 1920f
 
             var dx = 0f
             var dy = 0f
@@ -106,6 +106,56 @@ class MainActivity : Activity() {
     }
 
     private fun showDesktop() {
+        inShell = true
+        val prefs = getSharedPreferences("dex", MODE_PRIVATE)
+        val custom = prefs.getString("app", "com.android.settings") ?: "com.android.settings"
+        val wanted = listOf(
+            Pin("Chrome", "com.android.chrome", 0),
+            Pin("YouTube", "com.google.android.youtube", 1),
+            Pin("Files", "com.google.android.documentsui", 2),
+            Pin("Settings", "com.android.settings", 3),
+            Pin("Other", custom, 5)
+        )
+        Thread {
+            var listing: String? = null
+            if (Session.connected) {
+                try {
+                    val s = AdbManager.get(this).openStream("shell:pm list packages")
+                    listing = s.openInputStream().bufferedReader().use { it.readText() }
+                    try { s.close() } catch (e: Exception) { }
+                } catch (e: Throwable) { }
+            }
+            val text = listing
+            var pins = wanted
+            if (text != null && text.contains("package:")) {
+                val installed = text.lines().map { it.trim().removePrefix("package:") }.toSet()
+                val filtered = wanted.filter { installed.contains(it.pkg) }
+                if (filtered.isNotEmpty()) pins = filtered
+            }
+            runOnUiThread {
+                if (!inShell) return@runOnUiThread
+                setContentView(
+                    DesktopShell.build(
+                        this,
+                        pins,
+                        { pkg ->
+                            if (Regex("[A-Za-z0-9._]+").matches(pkg)) {
+                                Mode.app = pkg
+                                Mode.desktop = true
+                                showScreen()
+                            }
+                        },
+                        {
+                            inShell = false
+                            recreate()
+                        }
+                    )
+                )
+            }
+        }.start()
+    }
+
+    private fun showDesktopOld() {
         inShell = true
         val prefs = getSharedPreferences("dex", MODE_PRIVATE)
         val custom = prefs.getString("app", "com.android.settings") ?: "com.android.settings"
