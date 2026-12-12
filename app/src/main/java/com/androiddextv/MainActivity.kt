@@ -25,6 +25,7 @@ class MainActivity : Activity() {
 
     private var streamer: ScreenStreamer? = null
     private var cursorView: CursorView? = null
+    private var inShell = false
     private var videoW = 0
     private var videoH = 0
     private var cursorX = 0
@@ -102,6 +103,36 @@ class MainActivity : Activity() {
         cv.vw = videoW
         cv.vh = videoH
         cv.invalidate()
+    }
+
+    private fun showDesktop() {
+        inShell = true
+        val prefs = getSharedPreferences("dex", MODE_PRIVATE)
+        val custom = prefs.getString("app", "com.android.settings") ?: "com.android.settings"
+        val pins = listOf(
+            Pin("Chrome", "com.android.chrome", 0),
+            Pin("YouTube", "com.google.android.youtube", 1),
+            Pin("Files", "com.google.android.documentsui", 2),
+            Pin("Settings", "com.android.settings", 3),
+            Pin("Other", custom, 5)
+        )
+        setContentView(
+            DesktopShell.build(
+                this,
+                pins,
+                { pkg ->
+                    if (Regex("[A-Za-z0-9._]+").matches(pkg)) {
+                        Mode.app = pkg
+                        Mode.desktop = true
+                        showScreen()
+                    }
+                },
+                {
+                    inShell = false
+                    recreate()
+                }
+            )
+        )
     }
 
     private fun showScreen() {
@@ -281,6 +312,9 @@ class MainActivity : Activity() {
         if (streamer != null) {
             streamer?.stop()
             streamer = null
+            if (inShell) showDesktop() else recreate()
+        } else if (inShell) {
+            inShell = false
             recreate()
         } else {
             super.onBackPressed()
@@ -453,8 +487,10 @@ class MainActivity : Activity() {
                     val result: Any? = manager.connect(host, p)
                     val stream = manager.openStream("shell:getprop ro.product.model")
                     val model = stream.openInputStream().bufferedReader().use { it.readText() }
+                    Session.connected = true
                     show("Connect result: $result\nPhone model: " + model.trim())
                 } catch (e: Throwable) {
+                    Session.connected = false
                     show("Connect failed: " + e)
                 }
             }.start()
@@ -477,6 +513,7 @@ class MainActivity : Activity() {
         }
 
         screenButton.setOnClickListener {
+            inShell = false
             Mode.desktop = false
             showScreen()
         }
@@ -490,7 +527,7 @@ class MainActivity : Activity() {
             saveSettings()
             Mode.app = app
             Mode.desktop = true
-            showScreen()
+            showDesktop()
         }
 
         // Make Down/Up follow the same order you see on screen
