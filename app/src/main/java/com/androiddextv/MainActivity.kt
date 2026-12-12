@@ -493,6 +493,18 @@ class MainActivity : Activity() {
             showScreen()
         }
 
+        // Make Down/Up follow the same order you see on screen
+        val chain = listOf<View>(
+            ip, connectPort, appField, qualityButton, fpsButton,
+            pairPort, pairCode, testButton, pairButton, connectButton,
+            pushButton, screenButton, desktopButton
+        )
+        for (v in chain) v.id = View.generateViewId()
+        for (i in chain.indices) {
+            if (i > 0) chain[i].nextFocusUpId = chain[i - 1].id
+            if (i < chain.size - 1) chain[i].nextFocusDownId = chain[i + 1].id
+        }
+
         root.addView(title)
         root.addView(tvText)
         root.addView(ip)
