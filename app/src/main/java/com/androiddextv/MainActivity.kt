@@ -155,36 +155,6 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun showDesktopOld() {
-        inShell = true
-        val prefs = getSharedPreferences("dex", MODE_PRIVATE)
-        val custom = prefs.getString("app", "com.android.settings") ?: "com.android.settings"
-        val pins = listOf(
-            Pin("Chrome", "com.android.chrome", 0),
-            Pin("YouTube", "com.google.android.youtube", 1),
-            Pin("Files", "com.google.android.documentsui", 2),
-            Pin("Settings", "com.android.settings", 3),
-            Pin("Other", custom, 5)
-        )
-        setContentView(
-            DesktopShell.build(
-                this,
-                pins,
-                { pkg ->
-                    if (Regex("[A-Za-z0-9._]+").matches(pkg)) {
-                        Mode.app = pkg
-                        Mode.desktop = true
-                        showScreen()
-                    }
-                },
-                {
-                    inShell = false
-                    recreate()
-                }
-            )
-        )
-    }
-
     private fun showScreen() {
         centerDown = false
         upHeld = false
@@ -244,7 +214,7 @@ class MainActivity : Activity() {
                     AdbManager.get(this@MainActivity),
                     holder.surface,
                     { text -> runOnUiThread { overlay.text = text } },
-                    { runOnUiThread { overlay.visibility = View.GONE } },
+                    { runOnUiThread { overlay.postDelayed({ overlay.visibility = View.GONE }, 10000) } },
                     { w, h ->
                         runOnUiThread {
                             if (videoW == 0 && videoH == 0) {
