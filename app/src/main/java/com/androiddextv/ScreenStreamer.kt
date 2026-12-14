@@ -25,6 +25,18 @@ class ScreenStreamer(
     private var codec: MediaCodec? = null
     private val closers = mutableListOf<() -> Unit>()
     private var firstFrameShown = false
+    private val serverLog = StringBuilder()
+
+    private fun addLog(line: String) {
+        synchronized(serverLog) {
+            serverLog.append(line).append('\n')
+            if (serverLog.length > 1500) {
+                serverLog.delete(0, serverLog.length - 1500)
+            }
+        }
+    }
+
+    private fun snapshotLog(): String = synchronized(serverLog) { serverLog.toString() }
 
     fun start() {
         running = true
@@ -92,10 +104,12 @@ class ScreenStreamer(
 
     private fun run() {
         log("Starting scrcpy server on the phone...")
+        val args = Mode.serverArgs()
+        addLog("ARGS:$args")
         val command = "CLASSPATH=${ServerPush.REMOTE_PATH} app_process / " +
             "com.genymobile.scrcpy.Server $SERVER_VERSION " +
             "tunnel_forward=true audio=false cleanup=false" +
-            Mode.serverArgs()
+            args
         val shell = manager.openStream("shell:$command")
         closers.add { shell.close() }
 
@@ -105,6 +119,7 @@ class ScreenStreamer(
                 while (running) {
                     val line = reader.readLine() ?: break
                     lastServerLine = line
+                    addLog(line)
                 }
             } catch (e: Exception) { }
         }.start()
@@ -133,7 +148,7 @@ class ScreenStreamer(
         }
         val input = video
         if (input == null) {
-            log("Could not connect to the phone's server.\nServer said: $lastServerLine")
+            log("Could not connect to the phone's server.\n" + snapshotLog())
             return
         }
 
@@ -208,6 +223,7 @@ class ScreenStreamer(
                 c.releaseOutputBuffer(out, true)
                 if (!firstFrameShown) {
                     firstFrameShown = true
+                    log("Server log:\n" + snapshotLog())
                     onFirstFrame()
                 }
             } else if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
