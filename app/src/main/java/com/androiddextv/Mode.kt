@@ -47,6 +47,7 @@ object Mode {
         if (desktop) {
             val dpi = (240f * w / 1920f).toInt().coerceIn(160, 640)
             args.append(" new_display=").append(w).append("x").append(h).append("/").append(dpi)
+            args.append(" vd_system_decorations=false")
             args.append(" start_app=").append(app)
         }
         return args.toString()
